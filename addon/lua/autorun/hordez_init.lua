@@ -21,6 +21,7 @@ if SERVER then
     include("hordez/sv_virtual.lua")
     include("hordez/sv_zcity.lua")
     include("hordez/sv_models.lua")
+    include("hordez/sv_zs.lua")
 else
     include("hordez/cl_util.lua")
     include("hordez/cl_virtual.lua")

@@ -57,13 +57,13 @@ end
 
 if CLIENT then
     function ENT:Draw()
-        if not HZ.MarkersVisible() then return end
+        if self:GetNW2Bool("hz_hidden") or not HZ.MarkersVisible() then return end
 
         self:DrawModel()
     end
 
     function ENT:DrawTranslucent()
-        if not HZ.MarkersVisible() then return end
+        if self:GetNW2Bool("hz_hidden") or not HZ.MarkersVisible() then return end
 
         local pos = self:GetPos() + Vector(0, 0, 34)
         local ang = Angle(0, LocalPlayer():EyeAngles().y - 90, 90)
@@ -137,6 +137,11 @@ local HEAT_START_CROWD = 0.25
 local HEAT_CROWD_GROWTH, HEAT_CROWD_MAX = 0.1, 2.5
 local HEAT_HEALTH, HEAT_HEALTH_MAX = 0.02, 0.5
 local SURGE_EVERY, SURGE_EVERY_MIN = 75, 40
+local FIXED_CLEAR = 350
+
+function ENT:UpdateTransmitState()
+    return TRANSMIT_ALWAYS
+end
 
 function ENT:Initialize()
     self:SetModel("models/props_c17/consolebox01a.mdl")
@@ -149,7 +154,7 @@ function ENT:Initialize()
     if IsValid(phys) then phys:EnableMotion(false) end
     self.owned = {}
     self.sources = {}
-    self.waveLeft = 0
+    self.waveLeft, self.waveSize, self.waveMade, self.waveBase = 0, 0, 0, 0
     self.hellBank = 0
 end
 
@@ -219,6 +224,7 @@ function ENT:ResetRun()
     self:SetBreakEnd(0)
     self:SetHeat(0)
     self.waveLeft, self.hellBank, self.deadSince, self.hellMode, self.nextSurge = 0, 0, nil, nil, nil
+    self.waveSize, self.waveMade, self.waveBase = 0, 0, 0
 end
 
 function ENT:StartRun(now)
@@ -247,11 +253,24 @@ function ENT:StartWave()
     self:SetBreakEnd(0)
     local size = self:GetStartSize() * (1 + self:GetGrowth() / 100) ^ (wave - 1)
     self.waveLeft = math.max(1, math.Round(size))
+    self.waveSize, self.waveMade, self.waveBase = self.waveLeft, 0, self:AliveCount()
     self.sources = {}
     self:Cue()
+    if self.onWave then self.onWave(wave, true) end
 end
 
-function ENT:SpawnSome(count)
+function ENT:SpawnSources()
+    local fixed = self.spawnAreas
+    if fixed then
+        local open = {}
+        for i = 1, #fixed do
+            local area = fixed[i]
+            if IsValid(area) and HZ.NearestPlayerDist(area:GetCenter()) > FIXED_CLEAR then open[#open + 1] = area end
+        end
+
+        if #open > 0 then return open end
+    end
+
     for i = #self.sources, 1, -1 do
         local area = self.sources[i]
         if not IsValid(area) or HZ.SeenByPlayers(area:GetCenter(), self:GetSpawnMin() * 0.6) then
@@ -266,7 +285,12 @@ function ENT:SpawnSome(count)
         tries = tries + 1
     end
 
-    if #self.sources == 0 then return 0 end
+    return self.sources
+end
+
+function ENT:SpawnSome(count)
+    local sources = self:SpawnSources()
+    if #sources == 0 then return 0 end
 
     local done = 0
     local speed = 1 + math.min(WAVE_SPEEDUP * math.max(self:GetWave() - 1, 0), 0.3)
@@ -282,7 +306,7 @@ function ENT:SpawnSome(count)
     for _ = 1, count do
         if self:AliveCount() >= cap or not HZ.CanSpawn() then break end
 
-        local pos = HZ.PointsAround(HZ.Pick(self.sources), 1)[1]
+        local pos = HZ.PointsAround(HZ.Pick(sources), 1)[1]
         if not pos then break end
 
         local zombie, row = HZ.SpawnChaser(pos, { owner = self, shambler = HZ.VariantShambler(self:GetVariant()),
@@ -306,7 +330,7 @@ function ENT:Recycle(now)
     if now < (self.nextRecycle or 0) then return end
 
     self.nextRecycle = now + 3
-    local far = self:GetSpawnMax() * 1.6
+    local far = self.spawnAreas and math.huge or self:GetSpawnMax() * 1.6
     for zombie in pairs(self.owned) do
         if IsValid(zombie) and not zombie.hz_dead then
             local pos = zombie:GetPos()
@@ -315,7 +339,10 @@ function ENT:Recycle(now)
             if (dist > far and not HZ.SeenByPlayers(pos, 800)) or HZ.IsStraggler(zombie, now) then
                 self.owned[zombie] = nil
                 zombie:Remove()
-                if not self.hellMode then self.waveLeft = self.waveLeft + 1 end
+                if not self.hellMode then
+                    self.waveLeft = self.waveLeft + 1
+                    self.waveMade = self.waveMade - 1
+                end
             end
         end
     end
@@ -389,10 +416,15 @@ function ENT:Think()
         return true
     end
 
-    if self.waveLeft > 0 then
-        self.waveLeft = self.waveLeft - self:SpawnSome(math.min(4, self.waveLeft))
-    elseif self:AliveCount() == 0 then
+    local need = math.ceil(self.waveSize * math.Clamp(HZ.CV.wave_clear:GetFloat(), 0.05, 1))
+    if self.waveMade + self.waveBase - self:AliveCount() >= need then
+        self.waveLeft = 0
         self:SetBreakEnd(now + math.max(self:GetBreakTime(), 0.25))
+        if self.onWave then self.onWave(self:GetWave(), false) end
+    elseif self.waveLeft > 0 then
+        local made = self:SpawnSome(math.min(4, self.waveLeft))
+        self.waveLeft = self.waveLeft - made
+        self.waveMade = self.waveMade + made
     end
 
     return true

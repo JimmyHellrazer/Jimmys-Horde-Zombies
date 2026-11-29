@@ -24,7 +24,7 @@ local function RequestModels()
     net.SendToServer()
 end
 
-hook.Add("InitPostEntity", "hordez_models", RequestModels)
+HZ.OnMapReady("hordez_models", RequestModels)
 if IsValid(LocalPlayer and LocalPlayer()) then RequestModels() end
 
 function HZ.SendCustomModels(set)

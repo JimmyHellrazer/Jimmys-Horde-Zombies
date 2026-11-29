@@ -205,5 +205,5 @@ HZ.PrecacheModel("models/hordez/inf_f.mdl")
 HZ.PrecacheSound("hordez/mega_mob_incoming.ogg")
 for _, model in ipairs(HZ.Models) do HZ.PrecacheModel(model) end
 
-hook.Add("InitPostEntity", "hordez_precache", HZ.Precache)
+HZ.OnMapReady("hordez_precache", HZ.Precache)
 if (SERVER and #ents.GetAll() > 0) or (CLIENT and IsValid(LocalPlayer and LocalPlayer())) then HZ.Precache() end

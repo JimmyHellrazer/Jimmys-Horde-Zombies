@@ -38,6 +38,19 @@ local function Section(panel, title, expanded, build)
         return form:TextEntry(label, convar)
     end
 
+    function builder.Combo(label, convar, choices)
+        convars[#convars + 1] = convar
+        local combo = form:ComboBox(label)
+        local cv = GetConVar(convar)
+        local current = cv and cv:GetString() or ""
+        for _, choice in ipairs(choices) do combo:AddChoice(choice[1], choice[2], choice[2] == current) end
+        combo.OnSelect = function(_, _, _, data)
+            RunConsoleCommand(convar, data)
+        end
+
+        return combo
+    end
+
     function builder.Note(text)
         return form:ControlHelp(text)
     end
@@ -54,6 +67,8 @@ end
 
 local IDLE_POSES = { { "Random", "random" }, { "Stand", "stand" }, { "Wander", "wander" }, { "Sit", "sit" },
     { "Lie down", "lie" }, { "Lean", "lean" }, { "Crouch", "crouch" }, { "Chair", "chair" } }
+
+local ZS_VARIANTS = { { "Runners", "runners" }, { "Shamblers", "shamblers" }, { "Mix", "mix" } }
 
 local function ServerPanel(panel)
     panel:ClearControls()
@@ -81,6 +96,10 @@ local function ServerPanel(panel)
         ui.Slider("Headshot multiplier", "hz_headshot_mult", 1, 10, 1)
         ui.Slider("Run speed", "hz_runner_speed", 50, 600, 0)
         ui.Note("Players sprint at 400")
+        ui.Slider("Speed variation", "hz_chase_speed_var", 0, 0.5, 2)
+        ui.Slider("Spread while chasing", "hz_chase_wide", 0, 400, 0)
+        ui.Slider("Burn time (s)", "hz_burn_time", 1, 30, 1)
+        ui.Slider("Accessory chance", "hz_accessory_chance", 0, 1, 2)
         ui.Check("Climb ledges", "hz_climb")
         ui.Check("Sit on chairs and ledges when idle", "hz_sit")
     end)
@@ -90,6 +109,7 @@ local function ServerPanel(panel)
         ui.Slider("Alone, max", "hz_damage_solo_max", 0, 50, 0)
         ui.Slider("In a mob, min", "hz_damage_mob_min", 0, 20, 0)
         ui.Slider("In a mob, max", "hz_damage_mob_max", 0, 20, 0)
+        ui.Slider("Mob size", "hz_damage_mob_count", 2, 12, 0)
         ui.Note("Hits get weaker the more zombies are on you")
     end)
 
@@ -98,13 +118,22 @@ local function ServerPanel(panel)
         ui.Slider("Share in mixed spawns", "hz_shambler_mix", 0, 1, 2)
         ui.Slider("Health", "hz_shambler_health", 1, 500, 0)
         ui.Slider("Damage multiplier", "hz_shambler_damage", 0.5, 5, 1)
+        ui.Slider("Slowest walk", "hz_shambler_walk_min", 10, 150, 0)
+        ui.Slider("Fastest walk", "hz_shambler_walk_max", 10, 150, 0)
+        ui.Slider("Attack speed", "hz_shambler_attack_rate", 0.3, 1.5, 2)
+        ui.Slider("Knockdown chance", "hz_shambler_knockdown", 0, 1, 2)
         ui.Check("Headshots only", "hz_shambler_headshots")
     end)
 
     Section(panel, "Combat", false, function(ui)
         ui.Check("Hits and shoves sweep an arc", "hz_melee_arc")
+        ui.Slider("Arc reach", "hz_melee_arc_range", 40, 300, 0)
+        ui.Slider("Arc damage multiplier", "hz_melee_arc_damage", 0, 2, 2)
         ui.Check("Pipe bombs and bile attract zombies", "hz_lures")
+        ui.Slider("Lure range", "hz_lure_radius", 200, 4000, 0)
+        ui.Slider("Bile duration (s)", "hz_bile_time", 1, 60, 0)
         ui.Slider("Door health", "hz_door_health", 1, 1000, 0)
+        ui.Slider("Door damage per blow", "hz_door_bash", 1, 50, 0)
         ui.Check("Bash player props", "hz_barricade")
         ui.Slider("Prop toughness", "hz_barricade_health", 0.1, 5, 2)
     end)
@@ -112,6 +141,8 @@ local function ServerPanel(panel)
     Section(panel, "Senses", false, function(ui)
         ui.Slider("Sight range", "hz_sight", 100, 5000, 0)
         ui.Slider("Gunshot hearing", "hz_hear_gun", 0, 8000, 0)
+        ui.Slider("Explosion hearing", "hz_hear_blast", 0, 10000, 0)
+        ui.Slider("Alert spread", "hz_alert_spread", 0, 2000, 0)
         ui.Check("Hunt NPCs and NextBots", "hz_target_npcs")
         ui.Check("NPCs fight back", "hz_npc_hostile")
         ui.Check("Ignore knocked out players", "hz_ignore_knocked_out")
@@ -127,10 +158,30 @@ local function ServerPanel(panel)
     Section(panel, "Director", false, function(ui)
         ui.Slider("Infected Horde size", "hz_horde_count", 1, 100, 0)
         ui.Check("Infected Horde spawns chasing", "hz_horde_alerted")
+        ui.Slider("Spawn ahead of players", "hz_director_ahead", 0, 1, 2)
+        ui.Slider("Respawn stragglers after (s)", "hz_straggler_time", 0, 120, 0)
+        ui.Note("0: never")
+        ui.Slider("Survival wave kill share", "hz_wave_clear", 0.1, 1, 2)
+        ui.Note("1: every zombie has to die before the next wave")
         ui.Slider("Total limit", "hz_max_total", 0, 500, 0)
         ui.Note("0: no limit, each director and spawner limits itself")
         ui.Check("Virtual zombies for large hordes", "hz_virtual")
         ui.Slider("Real zombie limit", "hz_real_max", 20, 500, 0)
+    end)
+
+    Section(panel, "Maps", false, function(ui)
+        ui.Check("Director on L4D2 maps", "hz_l4d_director")
+    end)
+
+    Section(panel, "Zombie Survival maps", false, function(ui)
+        ui.Check("Survival waves", "hz_zs_maps")
+        ui.Slider("First wave size", "hz_zs_start", 1, 200, 0)
+        ui.Slider("Wave growth (%)", "hz_zs_growth", 0, 200, 0)
+        ui.Slider("Break between waves (s)", "hz_zs_break", 0, 300, 0)
+        ui.Slider("Alive at once", "hz_zs_max_alive", 1, 500, 0)
+        ui.Combo("Zombie type", "hz_zs_variant", ZS_VARIANTS)
+        ui.Check("Hell mode instead of waves", "hz_zs_hell")
+        ui.Note("The wave kill share is under Director")
     end)
 end
 
@@ -146,6 +197,8 @@ local function ClientPanel(panel)
         ui.Check("Facial expressions", "hz_faces")
         ui.Check("Distant zombies as impostors", "hz_impostors")
         ui.Slider("Impostor distance", "hz_impostor_dist", 500, 10000, 0)
+        ui.Slider("Impostor brightness", "hz_impostor_light", 0, 3, 2)
+        ui.Check("Impostor fog", "hz_impostor_fog")
     end)
 
     Section(panel, "Deaths", false, function(ui)

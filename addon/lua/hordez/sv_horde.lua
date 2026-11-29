@@ -1025,7 +1025,7 @@ local function WarmSpawnsAsync()
     end)
 end
 
-hook.Add("InitPostEntity", "hordez_warm_spawn", WarmSpawnsSync)
+HZ.OnMapReady("hordez_warm_spawn", WarmSpawnsSync)
 if #ents.GetAll() > 0 then timer.Simple(0.1, WarmSpawnsAsync) end
 
 hook.Add("ShutDown", "hordez_pin_models", function()
@@ -1512,5 +1512,5 @@ local function FogDensity()
     SetGlobalFloat("hz_fog_density", density or 1)
 end
 
-hook.Add("InitPostEntity", "hordez_fog_density", FogDensity)
+HZ.OnMapReady("hordez_fog_density", FogDensity)
 timer.Create("hordez_fog_density", 10, 0, FogDensity)

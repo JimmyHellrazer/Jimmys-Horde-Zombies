@@ -93,16 +93,19 @@ end
 local CLEAR_MINS, CLEAR_MAXS = Vector(-12, -12, 0), Vector(12, 12, 54)
 local FEEL_MINS, FEEL_MAXS = Vector(-11, -11, 0), Vector(11, 11, 44)
 local FEEL_UP, FEEL_REACH, FEEL_STEER = Vector(0, 0, 24), 52, 84
-local FEEL_TURNS, ESCAPE_TURNS = {}, {}
+local FEEL_TURNS, DETOUR_TURNS = {}, {}
 for i, deg in ipairs({ 35, 70, 105 }) do
     FEEL_TURNS[i] = { math.cos(math.rad(deg)), math.sin(math.rad(deg)) }
 end
 
-for i, deg in ipairs({ 55, 95, 135, 175 }) do
-    ESCAPE_TURNS[i] = { math.cos(math.rad(deg)), math.sin(math.rad(deg)) }
+for i, deg in ipairs({ 30, 60, 90, 120, 150 }) do
+    DETOUR_TURNS[i] = { math.cos(math.rad(deg)), math.sin(math.rad(deg)) }
 end
 
-local ESCAPE_REACH, ESCAPE_STEP = 56, 76
+local DETOUR_RADII, DETOUR_LOOK = { 110, 75, 45 }, 300
+local DETOUR_MINS, DETOUR_MAXS = Vector(-13, -13, 0), Vector(13, 13, 46)
+local JAM_RADIUS, JAM_NEAR = 200, 160
+local JAM_DETOUR, JAM_BLOCK, JAM_WARP, JAM_WARP_SEEN = 1.2, 3.5, 7, 20
 local PORTAL_MARGIN, PORTAL_PRE, PORTAL_PAST = 18, 18, 28
 local FLANK_MINS, FLANK_MAXS = Vector(-12, -12, 0), Vector(12, 12, 44)
 local AHEAD_MINS, AHEAD_MAXS = Vector(-10, -10, 0), Vector(10, 10, 8)
@@ -1551,6 +1554,13 @@ function ENT:HZ_Chase(now)
         end
     end
 
+    local side = self.hz_sideUntil and self.hz_sidePos
+    if side and goal == side then
+        local at = self:GetPos()
+        local dx, dy = side.x - at.x, side.y - at.y
+        if dx * dx + dy * dy < 400 then self.hz_sideUntil, self.hz_nextBrain = nil, 0 end
+    end
+
     self.loco:Approach(goal, 1)
     self.loco:FaceTowards(goal)
     self:HZ_StuckCheck(now)
@@ -1629,6 +1639,7 @@ function ENT:HZ_Brain(now)
 
     local targetPos = target:GetPos()
     local targetDist = pos:Distance(targetPos)
+    self.hz_tDist = targetDist
     local dz = math.abs(targetPos.z - pos.z)
     if targetDist < (self.hz_shambler and 62 or 52) and dz < 48 then
         self:HZ_StartAttack(target)
@@ -1758,6 +1769,7 @@ function ENT:HZ_Brain(now)
         goal = Vector(goal.x + sx, goal.y + sy, goal.z)
     end
 
+    self.hz_pathGoal = goal
     if self.hz_sideUntil then
         if now < self.hz_sideUntil then
             goal, self.hz_goalNext = self.hz_sidePos, nil
@@ -2092,29 +2104,93 @@ function ENT:HZ_Feel(pos, goal, now)
     return goal, true
 end
 
-function ENT:HZ_EscapeSpot(pos, goal, now)
+function ENT:HZ_Detour(pos, goal, now)
     local dx, dy = goal.x - pos.x, goal.y - pos.y
     local len = math.sqrt(dx * dx + dy * dy)
     if len < 1 then return nil end
 
     dx, dy = dx / len, dy / len
-    local first = self.hz_escSide or (self.hz_flankSlot >= 0 and 1 or -1)
-    if now - (self.hz_escAt or 0) < 4 then first = -first end
-    scratchFrom:SetUnpacked(pos.x, pos.y, pos.z + 18)
-    for i = 1, #ESCAPE_TURNS do
-        local turn = ESCAPE_TURNS[i]
+    local first = self.hz_detourSide or (self.hz_flankSlot >= 0 and 1 or -1)
+    local fallback, fallbackSide
+    for i = 1, #DETOUR_TURNS do
+        local turn = DETOUR_TURNS[i]
         for pass = 1, 2 do
             local side = pass == 1 and first or -first
             local sx = dx * turn[1] - dy * turn[2] * side
             local sy = dy * turn[1] + dx * turn[2] * side
-            scratchTo:SetUnpacked(pos.x + sx * ESCAPE_REACH, pos.y + sy * ESCAPE_REACH, pos.z + 18)
-            if not HullTrace(scratchFrom, scratchTo, FEEL_MINS, FEEL_MAXS, MASK_NPCSOLID, NO_ZOMBIES).Hit then
-                self.hz_escSide, self.hz_escAt = side, now
-                self.hz_feelSide, self.hz_feelUntil = side, now + 1.5
-                return Vector(pos.x + sx * ESCAPE_STEP, pos.y + sy * ESCAPE_STEP, pos.z)
+            for r = 1, #DETOUR_RADII do
+                local radius = DETOUR_RADII[r]
+                local cx, cy = pos.x + sx * radius, pos.y + sy * radius
+                scratchFrom:SetUnpacked(pos.x, pos.y, pos.z + 18)
+                scratchTo:SetUnpacked(cx, cy, pos.z + 18)
+                if not HullTrace(scratchFrom, scratchTo, DETOUR_MINS, DETOUR_MAXS, MASK_NPCSOLID, NO_ZOMBIES).Hit then
+                    scratchFrom:SetUnpacked(cx, cy, pos.z + 18)
+                    scratchTo:SetUnpacked(cx, cy, pos.z - 40)
+                    local floor = LineTrace(scratchFrom, scratchTo, MASK_NPCSOLID, NO_ZOMBIES)
+                    if floor.Hit and not floor.StartSolid then
+                        local cz = floor.HitPos.z
+                        local gx, gy, gz = goal.x - cx, goal.y - cy, goal.z
+                        local reach = math.sqrt(gx * gx + gy * gy)
+                        if reach > DETOUR_LOOK then
+                            gx, gy = gx * DETOUR_LOOK / reach, gy * DETOUR_LOOK / reach
+                            gz = cz
+                        end
+
+                        scratchFrom:SetUnpacked(cx, cy, cz + 18)
+                        scratchTo:SetUnpacked(cx + gx, cy + gy, gz + 18)
+                        local onward = HullTrace(scratchFrom, scratchTo, DETOUR_MINS, DETOUR_MAXS, MASK_NPCSOLID,
+                            NO_ZOMBIES)
+
+                        if not onward.Hit then
+                            self.hz_detourSide = side
+                            self.hz_feelSide, self.hz_feelUntil = side, now + 1.5
+                            return Vector(cx, cy, cz)
+                        end
+
+                        if not fallback then fallback, fallbackSide = Vector(cx, cy, cz), side end
+                    end
+                end
             end
         end
     end
+
+    if fallback then
+        self.hz_detourSide = -fallbackSide
+        self.hz_feelSide, self.hz_feelUntil = fallbackSide, now + 1.5
+    end
+
+    return fallback
+end
+
+function ENT:HZ_JamTime(pos, now)
+    local flow = self.hz_flowDist
+    local anchor = self.hz_jamPos
+    local fresh = not anchor or now - (self.hz_jamSeen or 0) > 1 or (self.hz_tDist or math.huge) < JAM_NEAR
+        or anchor:DistToSqr(pos) > JAM_RADIUS * JAM_RADIUS
+        or (flow and self.hz_jamFlow and flow < self.hz_jamFlow - 32)
+
+    self.hz_jamSeen = now
+    if fresh then
+        self.hz_jamPos, self.hz_jamAt, self.hz_jamFlow, self.hz_jamBlocked = pos, now, flow, nil
+        return 0
+    end
+
+    return now - self.hz_jamAt
+end
+
+function ENT:HZ_BlockCrossing(pos)
+    local flow = HZ.Flow
+    local area = flow.AreaOf(self)
+    local id = area and area:GetID()
+    local nextId = id and flow.nxt[id]
+    local goal = self.hz_pathGoal
+    if not nextId or not goal then return end
+
+    scratchFrom:SetUnpacked(pos.x, pos.y, pos.z + 18)
+    scratchTo:SetUnpacked(goal.x, goal.y, goal.z + 18)
+    if not HullTrace(scratchFrom, scratchTo, CLEAR_MINS, CLEAR_MAXS, MASK_NPCSOLID, NO_BODIES).Hit then return end
+
+    flow.Block(id, nextId)
 end
 
 function ENT:HZ_StuckCheck(now)
@@ -2126,58 +2202,63 @@ function ENT:HZ_StuckCheck(now)
     self.hz_lastPos = pos
     local goal = self.hz_goal
     if not last or not goal then
-        self.hz_stuckSince = nil
+        self.hz_stuckSince, self.hz_jamPos = nil, nil
         return
     end
 
     local need = math.max(self.loco:GetDesiredSpeed() * 0.16, 3)
     if last:Distance(goal) - pos:Distance(goal) > need or pos:DistToSqr(goal) < 1600 then
         self.hz_stuckSince = nil
-        return
-    end
+    else
+        self.hz_stuckSince = self.hz_stuckSince or now
+        if now - self.hz_stuckSince > 0.4 then
+            if CV.climb:GetBool() and (self:HZ_TryVault() or self:HZ_TryClimb()) then
+                self.hz_stuckSince = nil
+                return
+            end
 
-    self.hz_stuckSince = self.hz_stuckSince or now
-    local stuckTime = now - self.hz_stuckSince
-    if stuckTime > 0.4 then
-        if CV.climb:GetBool() and (self:HZ_TryVault() or self:HZ_TryClimb()) then
-            self.hz_stuckSince = nil
-            return
-        end
-
-        if self:HZ_TryObstacle() then
-            self.hz_stuckSince = nil
-            return
+            if self:HZ_TryObstacle() then
+                self.hz_stuckSince = nil
+                return
+            end
         end
     end
 
-    if stuckTime > 0.8 and now >= (self.hz_nextEscape or 0) then
-        self.hz_nextEscape = now + 1.6
-        local spot = self:HZ_EscapeSpot(pos, goal, now)
+    local jam = self:HZ_JamTime(pos, now)
+    if jam < JAM_DETOUR then return end
+
+    local detouring = self.hz_sideUntil and now < self.hz_sideUntil
+    if not detouring and now >= (self.hz_nextDetour or 0) then
+        self.hz_nextDetour = now + JAM_DETOUR
+        local spot = self:HZ_Detour(pos, self.hz_pathGoal or goal, now)
         if spot then
-            self.hz_sidePos, self.hz_sideUntil = spot, now + 0.7
+            self.hz_sidePos, self.hz_sideUntil = spot, now + 1.6
             self.hz_goal, self.hz_goalNext = spot, nil
         end
     end
 
-    if stuckTime > 6 or (stuckTime > 0.8 and now - (self.hz_progressAt or now) > 8) then
-        self.hz_stuckSince = nil
-        if HZ.SeenByPlayers(pos, 400) then return end
-
-        local area = HZ.Flow.AreaOf(self)
-        local nextId = area and HZ.Flow.nxt[area:GetID()]
-        local nextArea = nextId and HZ.Flow.Area(nextId)
-        if nextArea and IsValid(nextArea) then
-            local dest = nextArea:GetCenter() + Vector(0, 0, 4)
-            local block = util.TraceHull({ start = pos + UP20, endpos = dest + UP20, mins = Vector(-12, -12, 0),
-                maxs = Vector(12, 12, 40), mask = MASK_NPCSOLID, filter = NO_ZOMBIES }).Entity
-
-            if IsValid(block) and (HZ.IsBarricade(block) or block:GetClass():find("door", 1, true)) then return end
-
-            self:SetPos(dest)
-            self.hz_ownMove = engine.TickCount()
-            self.loco:ClearStuck()
-        end
+    if jam > JAM_BLOCK and not self.hz_jamBlocked then
+        self.hz_jamBlocked = true
+        self:HZ_BlockCrossing(pos)
     end
+
+    if jam < JAM_WARP or (jam < JAM_WARP_SEEN and HZ.SeenByPlayers(pos, 400)) then return end
+
+    self.hz_jamPos = nil
+    local area = HZ.Flow.AreaOf(self)
+    local nextId = area and HZ.Flow.nxt[area:GetID()]
+    local nextArea = nextId and HZ.Flow.Area(nextId)
+    if not nextArea or not IsValid(nextArea) then return end
+
+    local dest = nextArea:GetCenter() + Vector(0, 0, 4)
+    local block = util.TraceHull({ start = pos + UP20, endpos = dest + UP20, mins = Vector(-12, -12, 0),
+        maxs = Vector(12, 12, 40), mask = MASK_NPCSOLID, filter = NO_ZOMBIES }).Entity
+
+    if IsValid(block) and (HZ.IsBarricade(block) or block:GetClass():find("door", 1, true)) then return end
+
+    self:SetPos(dest)
+    self.hz_ownMove = engine.TickCount()
+    self.loco:ClearStuck()
 end
 
 HZ.LadderNext = HZ.LadderNext or {}

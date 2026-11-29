@@ -120,7 +120,7 @@ local function RequestSync()
     net.SendToServer()
 end
 
-hook.Add("InitPostEntity", "hordez_virtual", RequestSync)
+HZ.OnMapReady("hordez_virtual", RequestSync)
 if IsValid(LocalPlayer and LocalPlayer()) then RequestSync() end
 
 hook.Add("PostCleanupMap", "hordez_virtual", function()

@@ -11,6 +11,9 @@ Flow.building = false
 local co_graph, co_solve
 local nextSolve = 0
 local solvedKey
+local BLOCK_COST, BLOCK_TIME = 600, 60
+Flow.blocked = {}
+Flow.costVersion = Flow.costVersion or 0
 local rshift = bit.rshift
 local SysTime = SysTime
 local sliceEnd = 0
@@ -476,6 +479,38 @@ function Flow.Portal(fromId, toId)
     return portal
 end
 
+function Flow.Block(fromId, toId)
+    local graph = Flow.graph
+    local incoming = graph and graph.inc[toId]
+    local key = fromId .. ">" .. toId
+    if not incoming or Flow.blocked[key] then return false end
+
+    for i = 1, #incoming do
+        if incoming[i] == fromId then
+            local costs = graph.cost[toId]
+            costs[i] = costs[i] + BLOCK_COST
+            Flow.blocked[key] = true
+            Flow.costVersion = Flow.costVersion + 1
+            nextSolve = 0
+            if HZ.CV.debug:GetBool() then
+                print(("[hordez] nav crossing %s blocked for %ds"):format(key, BLOCK_TIME))
+            end
+
+            timer.Simple(BLOCK_TIME, function()
+                if Flow.graph ~= graph or not Flow.blocked[key] then return end
+
+                costs[i] = costs[i] - BLOCK_COST
+                Flow.blocked[key] = nil
+                Flow.costVersion = Flow.costVersion + 1
+            end)
+
+            return true
+        end
+    end
+
+    return false
+end
+
 function Flow.ClimbLink(fromId, toId)
     local graph = Flow.graph
     local links = graph and graph.climb and graph.climb[fromId]
@@ -605,7 +640,7 @@ local function SolveFlow(sources)
 end
 
 local function SourceKey(src)
-    local parts = { HZ.CV.flow_range:GetString() }
+    local parts = { HZ.CV.flow_range:GetString(), Flow.costVersion }
     for i = 1, #src do
         local source = src[i]
         parts[#parts + 1] = source[1] .. ":" .. source[2]:GetCreationID()
@@ -711,12 +746,12 @@ concommand.Add("hz_flow_rebuild", function(ply, _, args)
 
     if args[1] == "fresh" then file.Delete(LinkFile()) end
     Flow.graph, Flow.noNav, Flow.ready = nil, nil, false
-    Flow.dist, Flow.nxt, Flow.tgt = {}, {}, {}
+    Flow.dist, Flow.nxt, Flow.tgt, Flow.blocked = {}, {}, {}, {}
     co_graph, co_solve, solvedKey = nil, nil, nil
     print("[hordez] flow field reset; rebuilding" .. (args[1] == "fresh" and " without the link cache" or ""))
 end)
 
-hook.Add("InitPostEntity", "hordez_flow_prebuild", function()
+HZ.OnMapReady("hordez_flow_prebuild", function()
     timer.Simple(3, function()
         if HZ.CV.flow_prebuild:GetBool() then Flow.prebuild = true end
     end)

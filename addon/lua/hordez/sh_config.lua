@@ -1,6 +1,33 @@
 HZ = HZ or {}
 HZ.Version = "0.22.0"
 
+function HZ.OnMapReady(name, fn)
+    local ran = false
+    local function Run()
+        if ran then return end
+
+        ran = true
+        hook.Remove("Think", name .. "_ready")
+        fn()
+    end
+
+    hook.Add("InitPostEntity", name, Run)
+    local loaded
+    if SERVER then
+        loaded = #ents.GetAll() > 0
+    else
+        loaded = IsValid(LocalPlayer())
+    end
+
+    if loaded then return end
+
+    hook.Add("Think", name .. "_ready", function()
+        if CLIENT and not IsValid(LocalPlayer()) then return end
+
+        Run()
+    end)
+end
+
 local FLAGS = bit.bor(FCVAR_ARCHIVE, FCVAR_REPLICATED)
 
 local function MakeConVar(name, def, help)
@@ -45,6 +72,14 @@ HZ.CV = {
     voices      = MakeConVar("hz_voices", "6", "Voices per second"),
     climb       = MakeConVar("hz_climb", "1", "Climb ledges"),
     l4d_director = MakeConVar("hz_l4d_director", "1", "Emulate L4D2 info_director on L4D2 maps"),
+    zs          = MakeConVar("hz_zs_maps", "1", "Survival waves on Zombie Survival maps"),
+    zs_start    = MakeConVar("hz_zs_start", "15", "ZS first wave size"),
+    zs_growth   = MakeConVar("hz_zs_growth", "25", "ZS wave growth (%)"),
+    zs_break    = MakeConVar("hz_zs_break", "20", "ZS break between waves (s)"),
+    zs_alive    = MakeConVar("hz_zs_max_alive", "60", "ZS zombies alive at once"),
+    zs_variant  = MakeConVar("hz_zs_variant", "runners", "ZS zombie type (runners, shamblers, mix)"),
+    zs_hell     = MakeConVar("hz_zs_hell", "0", "ZS hell mode instead of waves"),
+    wave_clear  = MakeConVar("hz_wave_clear", "0.9", "Share of a wave to kill before the next (1: all)"),
     debug       = MakeConVar("hz_debug", "0", "Debug prints"),
     profile     = CreateConVar("hz_profile", "0", FCVAR_REPLICATED, "Profiler overlay"),
     horde_count = MakeConVar("hz_horde_count", "12", "Infected Horde size"),

@@ -41,7 +41,7 @@ function HZ.PickCustomModel()
     return list[math.random(#list)]
 end
 
-hook.Add("InitPostEntity", "hordez_models", function()
+HZ.OnMapReady("hordez_models", function()
     local saved = util.JSONToTable(file.Read(SAVE_FILE, "DATA") or "")
     if istable(saved) then Apply(saved) end
 end)

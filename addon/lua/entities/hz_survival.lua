@@ -52,6 +52,7 @@ function ENT:SetupDataTables()
         self:SetSpawnMin(800)
         self:SetSpawnMax(2500)
         self:SetShowHUD(true)
+        self:ApplyConVars()
     end
 end
 
@@ -418,9 +419,12 @@ function ENT:Think()
 
     local need = math.ceil(self.waveSize * math.Clamp(HZ.CV.wave_clear:GetFloat(), 0.05, 1))
     if self.waveMade + self.waveBase - self:AliveCount() >= need then
+        local wave = self:GetWave()
         self.waveLeft = 0
         self:SetBreakEnd(now + math.max(self:GetBreakTime(), 0.25))
-        if self.onWave then self.onWave(self:GetWave(), false) end
+        if self.onWave then self.onWave(wave, false) end
+        if HZ.GiveWaveRewards then HZ.GiveWaveRewards(self, wave) end
+        hook.Run("HZ_SurvivalWaveClear", self, wave)
     elseif self.waveLeft > 0 then
         local made = self:SpawnSome(math.min(4, self.waveLeft))
         self.waveLeft = self.waveLeft - made
@@ -428,4 +432,61 @@ function ENT:Think()
     end
 
     return true
+end
+
+local VARIANTS = { runners = true, shamblers = true, mix = true }
+
+local SURV_SETTERS = {
+    hz_surv_hell = function(ent, val)
+        ent:SetHell(tobool(val))
+    end,
+    hz_surv_start = function(ent, val)
+        ent:SetStartSize(math.Clamp(tonumber(val) or 15, 1, 200))
+    end,
+    hz_surv_growth = function(ent, val)
+        ent:SetGrowth(math.Clamp(tonumber(val) or 25, 0, 200))
+    end,
+    hz_surv_break = function(ent, val)
+        ent:SetBreakTime(math.Clamp(tonumber(val) or 20, 0, 300))
+    end,
+    hz_surv_max_alive = function(ent, val)
+        ent:SetMaxAlive(math.Clamp(tonumber(val) or 60, 1, 500))
+    end,
+    hz_surv_variant = function(ent, val)
+        local variant = string.lower(tostring(val or ""))
+        ent:SetVariant(VARIANTS[variant] and variant or "runners")
+    end,
+    hz_surv_spawn_min = function(ent, val)
+        ent:SetSpawnMin(math.Clamp(tonumber(val) or 800, 200, 4000))
+    end,
+    hz_surv_spawn_max = function(ent, val)
+        ent:SetSpawnMax(math.Clamp(tonumber(val) or 2500, 600, 8000))
+    end,
+    hz_surv_hud = function(ent, val)
+        ent:SetShowHUD(tobool(val))
+    end,
+}
+
+function ENT:ApplyConVars()
+    local cv = HZ.CV
+    if not cv or not cv.surv_start then return end
+
+    local variant = string.lower(cv.surv_variant:GetString())
+    self:SetHell(cv.surv_hell:GetBool())
+    self:SetStartSize(math.Clamp(cv.surv_start:GetInt(), 1, 200))
+    self:SetGrowth(math.Clamp(cv.surv_growth:GetInt(), 0, 200))
+    self:SetBreakTime(math.Clamp(cv.surv_break:GetInt(), 0, 300))
+    self:SetMaxAlive(math.Clamp(cv.surv_alive:GetInt(), 1, 500))
+    self:SetVariant(VARIANTS[variant] and variant or "runners")
+    self:SetSpawnMin(math.Clamp(cv.surv_spawn_min:GetInt(), 200, 4000))
+    self:SetSpawnMax(math.Clamp(cv.surv_spawn_max:GetInt(), 600, 8000))
+    self:SetShowHUD(cv.surv_hud:GetBool())
+end
+
+for name, setter in pairs(SURV_SETTERS) do
+    cvars.AddChangeCallback(name, function(_, _, new)
+        for _, ent in ipairs(ents.FindByClass("hz_survival")) do
+            if IsValid(ent) and not ent.hz_auto then setter(ent, new) end
+        end
+    end, "hordez_surv")
 end

@@ -51,6 +51,7 @@ function ENT:SetupDataTables()
         self:SetSpawnMax(2600)
         self:SetRelaxTime(35)
         self:SetPhase("starting")
+        self:ApplyConVars()
     end
 end
 
@@ -340,4 +341,61 @@ function ENT:Think()
     self:SetPhase(self.phase)
 
     return true
+end
+
+local VARIANTS = { runners = true, shamblers = true, mix = true }
+
+local DIR_SETTERS = {
+    hz_dir_ambient = function(ent, val)
+        ent:SetAmbient(math.Clamp(tonumber(val) or 20, 0, 60))
+    end,
+    hz_dir_horde_size = function(ent, val)
+        ent:SetHordeSize(math.Clamp(tonumber(val) or 30, 0, 100))
+    end,
+    hz_dir_horde_min = function(ent, val)
+        ent:SetHordeMin(math.Clamp(tonumber(val) or 90, 15, 900))
+    end,
+    hz_dir_horde_max = function(ent, val)
+        ent:SetHordeMax(math.Clamp(tonumber(val) or 180, 15, 900))
+    end,
+    hz_dir_relax = function(ent, val)
+        ent:SetRelaxTime(math.Clamp(tonumber(val) or 35, 0, 300))
+    end,
+    hz_dir_max_alive = function(ent, val)
+        ent:SetMaxAlive(math.Clamp(tonumber(val) or 60, 1, 500))
+    end,
+    hz_dir_variant = function(ent, val)
+        local variant = string.lower(tostring(val or ""))
+        ent:SetVariant(VARIANTS[variant] and variant or "runners")
+    end,
+    hz_dir_spawn_min = function(ent, val)
+        ent:SetSpawnMin(math.Clamp(tonumber(val) or 900, 300, 4000))
+    end,
+    hz_dir_spawn_max = function(ent, val)
+        ent:SetSpawnMax(math.Clamp(tonumber(val) or 2600, 600, 8000))
+    end,
+}
+
+function ENT:ApplyConVars()
+    local cv = HZ.CV
+    if not cv or not cv.dir_ambient then return end
+
+    local variant = string.lower(cv.dir_variant:GetString())
+    self:SetVariant(VARIANTS[variant] and variant or "runners")
+    self:SetMaxAlive(math.Clamp(cv.dir_alive:GetInt(), 1, 500))
+    self:SetAmbient(math.Clamp(cv.dir_ambient:GetInt(), 0, 60))
+    self:SetHordeSize(math.Clamp(cv.dir_horde:GetInt(), 0, 100))
+    self:SetHordeMin(math.Clamp(cv.dir_horde_min:GetInt(), 15, 900))
+    self:SetHordeMax(math.Clamp(cv.dir_horde_max:GetInt(), 15, 900))
+    self:SetSpawnMin(math.Clamp(cv.dir_spawn_min:GetInt(), 300, 4000))
+    self:SetSpawnMax(math.Clamp(cv.dir_spawn_max:GetInt(), 600, 8000))
+    self:SetRelaxTime(math.Clamp(cv.dir_relax:GetInt(), 0, 300))
+end
+
+for name, setter in pairs(DIR_SETTERS) do
+    cvars.AddChangeCallback(name, function(_, _, new)
+        for _, ent in ipairs(ents.FindByClass("hz_director")) do
+            if IsValid(ent) and not ent.hz_auto then setter(ent, new) end
+        end
+    end, "hordez_dir")
 end

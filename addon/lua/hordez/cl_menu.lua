@@ -4,12 +4,23 @@ hook.Add("AddToolMenuCategories", "hordez_menu_category", function()
     spawnmenu.AddToolCategory("Options", CATEGORY, "Horde Zombies")
 end)
 
-local function ResetButton(form, convars)
+local function ResetButton(form, convars, combos)
     local button = form:Button("Reset")
     button.DoClick = function()
         for _, name in ipairs(convars) do
             local cv = GetConVar(name)
             if cv then RunConsoleCommand(name, cv:GetDefault()) end
+        end
+
+        for _, item in ipairs(combos) do
+            local cv = GetConVar(item.convar)
+            local def = cv and cv:GetDefault() or ""
+            for i, choice in ipairs(item.choices) do
+                if choice[2] == def then
+                    item.combo:ChooseOptionID(i)
+                    break
+                end
+            end
         end
     end
 end
@@ -21,6 +32,8 @@ local function Section(panel, title, expanded, build)
     panel:AddItem(form)
 
     local convars = {}
+    local combos = {}
+    local hasReset = false
     local builder = { form = form }
 
     function builder.Check(label, convar)
@@ -48,6 +61,8 @@ local function Section(panel, title, expanded, build)
             RunConsoleCommand(convar, data)
         end
 
+        combos[#combos + 1] = { combo = combo, convar = convar, choices = choices }
+
         return combo
     end
 
@@ -59,8 +74,15 @@ local function Section(panel, title, expanded, build)
         return form:Button(label, command, ...)
     end
 
+    function builder.Reset()
+        if hasReset or #convars == 0 then return end
+
+        hasReset = true
+        ResetButton(form, convars, combos)
+    end
+
     build(builder)
-    if #convars > 0 then ResetButton(form, convars) end
+    if not hasReset and #convars > 0 then ResetButton(form, convars, combos) end
 
     return form
 end
@@ -68,7 +90,28 @@ end
 local IDLE_POSES = { { "Random", "random" }, { "Stand", "stand" }, { "Wander", "wander" }, { "Sit", "sit" },
     { "Lie down", "lie" }, { "Lean", "lean" }, { "Crouch", "crouch" }, { "Chair", "chair" } }
 
-local ZS_VARIANTS = { { "Runners", "runners" }, { "Shamblers", "shamblers" }, { "Mix", "mix" } }
+local VARIANTS = { { "Runners", "runners" }, { "Shamblers", "shamblers" }, { "Mix", "mix" } }
+
+local REWARD_TRIGGERS = { { "Every wave", "every" }, { "Specific wave", "exact" } }
+
+local REWARD_KINDS = {
+    { "Health", "health" },
+    { "Health (%)", "health_pct" },
+    { "Armor", "armor" },
+    { "Armor (%)", "armor_pct" },
+    { "Ammo", "ammo" },
+    { "Give weapon or item", "give" },
+    { "Spawn entity", "entity" },
+    { "Console command", "command" },
+}
+
+local HL2_ITEMS = {
+    "weapon_crowbar", "weapon_pistol", "weapon_357", "weapon_smg1", "weapon_ar2", "weapon_shotgun",
+    "weapon_crossbow", "weapon_frag", "weapon_rpg", "weapon_slam", "weapon_stunstick",
+    "item_healthkit", "item_healthvial", "item_battery", "item_suit",
+    "item_ammo_pistol", "item_ammo_357", "item_ammo_smg1", "item_ammo_smg1_grenade",
+    "item_ammo_ar2", "item_ammo_ar2_altfire", "item_box_buckshot", "item_ammo_crossbow", "item_rpg_round",
+}
 
 local function ServerPanel(panel)
     panel:ClearControls()
@@ -169,8 +212,18 @@ local function ServerPanel(panel)
         ui.Slider("Real zombie limit", "hz_real_max", 20, 500, 0)
     end)
 
-    Section(panel, "Maps", false, function(ui)
+    Section(panel, "L4D2 maps", false, function(ui)
         ui.Check("Director on L4D2 maps", "hz_l4d_director")
+        ui.Slider("Ambient zombies", "hz_l4d_ambient", 0, 60, 0)
+        ui.Slider("Horde size", "hz_l4d_horde_size", 0, 100, 0)
+        ui.Slider("Panic horde size", "hz_l4d_panic_size", 1, 100, 0)
+        ui.Slider("Min horde interval (s)", "hz_l4d_horde_min", 15, 900, 0)
+        ui.Slider("Max horde interval (s)", "hz_l4d_horde_max", 15, 900, 0)
+        ui.Slider("Relax time (s)", "hz_l4d_relax", 0, 300, 0)
+        ui.Slider("Alive at once", "hz_l4d_max_alive", 1, 500, 0)
+        ui.Combo("Zombie type", "hz_l4d_variant", VARIANTS)
+        ui.Slider("Min spawn distance", "hz_l4d_spawn_min", 300, 4000, 0)
+        ui.Slider("Max spawn distance", "hz_l4d_spawn_max", 600, 8000, 0)
     end)
 
     Section(panel, "Zombie Survival maps", false, function(ui)
@@ -179,7 +232,7 @@ local function ServerPanel(panel)
         ui.Slider("Wave growth (%)", "hz_zs_growth", 0, 200, 0)
         ui.Slider("Break between waves (s)", "hz_zs_break", 0, 300, 0)
         ui.Slider("Alive at once", "hz_zs_max_alive", 1, 500, 0)
-        ui.Combo("Zombie type", "hz_zs_variant", ZS_VARIANTS)
+        ui.Combo("Zombie type", "hz_zs_variant", VARIANTS)
         ui.Check("Hell mode instead of waves", "hz_zs_hell")
         ui.Note("The wave kill share is under Director")
     end)
@@ -276,8 +329,227 @@ local function ModelsPanel(panel)
     panel:AddItem(scroll)
 end
 
+local function FormatRewardWhen(item)
+    if item.mode == "exact" then return "Wave " .. item.wave end
+    if item.wave <= 1 then return "Every wave" end
+
+    return "Every " .. item.wave .. " waves"
+end
+
+local function FormatRewardDesc(item)
+    local kind = item.kind
+    if kind == "health" then return "Health +" .. item.amount end
+    if kind == "health_pct" then return "Health +" .. item.amount .. "%" end
+    if kind == "armor" then return "Armor +" .. item.amount end
+    if kind == "armor_pct" then return "Armor +" .. item.amount .. "%" end
+    if kind == "ammo" then
+        if item.target ~= "" then return "Ammo " .. item.target .. " +" .. item.amount end
+
+        return "Ammo +" .. item.amount .. (item.amount == 1 and " clip" or " clips")
+    end
+
+    if kind == "give" then
+        return item.amount > 1 and ("Give " .. item.target .. " x" .. item.amount) or ("Give " .. item.target)
+    end
+
+    if kind == "entity" then
+        return item.amount > 1 and ("Spawn " .. item.target .. " x" .. item.amount) or ("Spawn " .. item.target)
+    end
+
+    if kind == "command" then return "Command: " .. item.target end
+
+    return kind
+end
+
+local function MatchTargets(kind, text)
+    local query = string.lower(string.Trim(text or ""))
+    local out, seen = {}, {}
+
+    local function Push(name)
+        if #out >= 16 or seen[name] then return end
+        if query == "" or string.find(string.lower(name), query, 1, true) then
+            seen[name] = true
+            out[#out + 1] = name
+        end
+    end
+
+    if kind == "ammo" then
+        for _, name in pairs(game.GetAmmoTypes() or {}) do Push(name) end
+        table.sort(out)
+
+        return out
+    end
+
+    if kind == "give" or kind == "entity" then
+        for _, name in ipairs(HL2_ITEMS) do Push(name) end
+        for _, wep in ipairs(weapons.GetList()) do
+            if wep.ClassName then Push(wep.ClassName) end
+        end
+
+        if kind == "entity" then
+            for name in pairs(scripted_ents.GetList()) do Push(name) end
+        end
+
+        table.sort(out)
+
+        return out
+    end
+
+    return nil
+end
+
+local function RewardControls(form)
+    local list = vgui.Create("DListView", form)
+    list:SetTall(130)
+    list:SetMultiSelect(false)
+    list:AddColumn("When"):SetFixedWidth(95)
+    list:AddColumn("Reward")
+    form:AddItem(list)
+
+    local function Refresh()
+        if not IsValid(list) then
+            hook.Remove("HZ_RewardsUpdated", "hordez_menu_rewards")
+            return
+        end
+
+        list:Clear()
+        for i, item in ipairs(HZ.WaveRewards or {}) do
+            local line = list:AddLine(FormatRewardWhen(item), FormatRewardDesc(item))
+            line.hz_index = i
+        end
+    end
+
+    Refresh()
+    hook.Add("HZ_RewardsUpdated", "hordez_menu_rewards", Refresh)
+
+    local trigger = form:ComboBox("Trigger")
+    for _, choice in ipairs(REWARD_TRIGGERS) do trigger:AddChoice(choice[1], choice[2], choice[2] == "every") end
+
+    local wave = form:NumSlider("Wave", nil, 1, 100, 0)
+    wave:SetValue(1)
+
+    local kindCombo = form:ComboBox("Reward")
+    for _, choice in ipairs(REWARD_KINDS) do kindCombo:AddChoice(choice[1], choice[2], choice[2] == "health") end
+
+    local target = form:TextEntry("Item or command")
+    local amount = form:NumSlider("Amount", nil, 1, 500, 0)
+    amount:SetValue(25)
+
+    local currentKind = "health"
+
+    local function SyncKind(kind)
+        currentKind = kind
+        if kind == "health" or kind == "armor" then
+            target:SetDisabled(true)
+            target:SetPlaceholderText("")
+            amount:SetDisabled(false)
+            amount:SetMinMax(1, 500)
+            amount:SetValue(25)
+        elseif kind == "health_pct" or kind == "armor_pct" then
+            target:SetDisabled(true)
+            target:SetPlaceholderText("")
+            amount:SetDisabled(false)
+            amount:SetMinMax(1, 100)
+            amount:SetValue(50)
+        elseif kind == "ammo" then
+            target:SetDisabled(false)
+            target:SetPlaceholderText("Ammo type (blank for held guns)")
+            amount:SetDisabled(false)
+            amount:SetMinMax(1, 200)
+            amount:SetValue(2)
+        elseif kind == "give" then
+            target:SetDisabled(false)
+            target:SetPlaceholderText("weapon_shotgun")
+            amount:SetDisabled(false)
+            amount:SetMinMax(1, 20)
+            amount:SetValue(1)
+        elseif kind == "entity" then
+            target:SetDisabled(false)
+            target:SetPlaceholderText("item_healthkit")
+            amount:SetDisabled(false)
+            amount:SetMinMax(1, 20)
+            amount:SetValue(1)
+        elseif kind == "command" then
+            target:SetDisabled(false)
+            target:SetPlaceholderText("say Wave {wave} cleared")
+            amount:SetDisabled(true)
+            amount:SetValue(1)
+        end
+    end
+
+    kindCombo.OnSelect = function(_, _, _, data)
+        SyncKind(data)
+    end
+
+    target.GetAutoComplete = function(_, text)
+        return MatchTargets(currentKind, text)
+    end
+
+    SyncKind("health")
+
+    form:Button("Add reward").DoClick = function()
+        local _, mode = trigger:GetSelected()
+        local _, kind = kindCombo:GetSelected()
+        kind = kind or currentKind
+        local text = string.Trim(target:GetValue() or "")
+        if (kind == "give" or kind == "entity" or kind == "command") and text == "" then return end
+
+        HZ.AddWaveReward({
+            mode = mode or "every",
+            wave = math.max(1, math.Round(wave:GetValue())),
+            kind = kind,
+            target = (kind == "ammo" or kind == "give" or kind == "entity" or kind == "command") and text or "",
+            amount = math.max(1, math.Round(amount:GetValue())),
+        })
+    end
+
+    form:Button("Remove selected").DoClick = function()
+        local _, line = list:GetSelectedLine()
+        if IsValid(line) and line.hz_index then HZ.RemoveWaveReward(line.hz_index) end
+    end
+
+    form:Button("Clear rewards").DoClick = function()
+        HZ.ClearWaveRewards()
+    end
+end
+
+local function DirectorsPanel(panel)
+    panel:ClearControls()
+
+    Section(panel, "Horde Director", true, function(ui)
+        ui.Slider("Ambient zombies", "hz_dir_ambient", 0, 60, 0)
+        ui.Slider("Horde size", "hz_dir_horde_size", 0, 100, 0)
+        ui.Slider("Min horde interval (s)", "hz_dir_horde_min", 15, 900, 0)
+        ui.Slider("Max horde interval (s)", "hz_dir_horde_max", 15, 900, 0)
+        ui.Slider("Relax time (s)", "hz_dir_relax", 0, 300, 0)
+        ui.Slider("Alive at once", "hz_dir_max_alive", 1, 500, 0)
+        ui.Combo("Zombie type", "hz_dir_variant", VARIANTS)
+        ui.Slider("Min spawn distance", "hz_dir_spawn_min", 300, 4000, 0)
+        ui.Slider("Max spawn distance", "hz_dir_spawn_max", 600, 8000, 0)
+        ui.Slider("Spawn ahead of players", "hz_director_ahead", 0, 1, 2)
+        ui.Slider("Respawn stragglers after (s)", "hz_straggler_time", 0, 120, 0)
+    end)
+
+    Section(panel, "Survival Director", false, function(ui)
+        ui.Slider("First wave size", "hz_surv_start", 1, 200, 0)
+        ui.Slider("Wave growth (%)", "hz_surv_growth", 0, 200, 0)
+        ui.Slider("Break between waves (s)", "hz_surv_break", 0, 300, 0)
+        ui.Slider("Wave kill share", "hz_wave_clear", 0.1, 1, 2)
+        ui.Slider("Alive at once", "hz_surv_max_alive", 1, 500, 0)
+        ui.Combo("Zombie type", "hz_surv_variant", VARIANTS)
+        ui.Slider("Min spawn distance", "hz_surv_spawn_min", 200, 4000, 0)
+        ui.Slider("Max spawn distance", "hz_surv_spawn_max", 600, 8000, 0)
+        ui.Check("Hell mode instead of waves", "hz_surv_hell")
+        ui.Check("Show HUD", "hz_surv_hud")
+        ui.Check("Round rewards", "hz_surv_rewards")
+        ui.Reset()
+        RewardControls(ui.form)
+    end)
+end
+
 hook.Add("PopulateToolMenu", "hordez_menu", function()
     spawnmenu.AddToolMenuOption("Options", CATEGORY, "hordez_models", "Models", "", "", ModelsPanel)
+    spawnmenu.AddToolMenuOption("Options", CATEGORY, "hordez_directors", "Directors", "", "", DirectorsPanel)
     spawnmenu.AddToolMenuOption("Options", CATEGORY, "hordez_server", "Server", "", "", ServerPanel)
     spawnmenu.AddToolMenuOption("Options", CATEGORY, "hordez_client", "Client", "", "", ClientPanel)
 end)

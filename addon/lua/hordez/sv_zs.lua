@@ -110,6 +110,7 @@ function ZS.Setup()
     dir:SetSolid(SOLID_NONE)
     dir:SetNW2Bool("hz_hidden", true)
     dir.DoNotDuplicate = true
+    dir.hz_auto = true
     dir.spawnAreas = areas
     dir.onWave = ZS.FireWave
     ZS.director = dir

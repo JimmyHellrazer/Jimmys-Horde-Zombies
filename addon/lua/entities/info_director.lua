@@ -7,6 +7,7 @@ if CLIENT then return end
 
 local START_LEAVE_DIST_SQR = 550 * 550
 local END_SAFE_DIST_SQR = 320 * 320
+local VARIANTS = { runners = true, shamblers = true, mix = true }
 
 function ENT:Initialize()
     self.started = false
@@ -43,10 +44,31 @@ function ENT:EnsureDirector()
     dir:Spawn()
     dir:SetNoDraw(true)
     dir:SetNW2Bool("hz_hidden", true)
+    dir.hz_auto = true
     dir:SetActive(false)
     self.director = dir
+    self:ApplySettings()
 
     return dir
+end
+
+function ENT:ApplySettings()
+    local dir = self.director
+    if not IsValid(dir) then return end
+
+    local cv = HZ.CV
+    if not cv or not cv.l4d_ambient then return end
+
+    local variant = string.lower(cv.l4d_variant:GetString())
+    dir:SetAmbient(math.Clamp(cv.l4d_ambient:GetInt(), 0, 60))
+    dir:SetHordeSize(math.Clamp(cv.l4d_horde:GetInt(), 0, 100))
+    dir:SetHordeMin(math.Clamp(cv.l4d_horde_min:GetInt(), 15, 900))
+    dir:SetHordeMax(math.Clamp(cv.l4d_horde_max:GetInt(), 15, 900))
+    dir:SetRelaxTime(math.Clamp(cv.l4d_relax:GetInt(), 0, 300))
+    dir:SetMaxAlive(math.Clamp(cv.l4d_alive:GetInt(), 1, 500))
+    dir:SetVariant(VARIANTS[variant] and variant or "runners")
+    dir:SetSpawnMin(math.Clamp(cv.l4d_spawn_min:GetInt(), 300, 4000))
+    dir:SetSpawnMax(math.Clamp(cv.l4d_spawn_max:GetInt(), 600, 8000))
 end
 
 function ENT:SetupDirector()
@@ -82,7 +104,8 @@ function ENT:TriggerPanic(activator, size)
         if IsValid(self) then self:TriggerOutput("OnPanicEventFinished", activator or self) end
     end
 
-    dir:StartHorde(math.max(size or dir:GetHordeSize(), 40))
+    local panic = HZ.CV and HZ.CV.l4d_panic and math.Clamp(HZ.CV.l4d_panic:GetInt(), 1, 100) or 40
+    dir:StartHorde(size or panic)
 end
 
 function ENT:AcceptInput(name, activator, caller, data)
@@ -206,3 +229,15 @@ cvars.AddChangeCallback("hz_l4d_director", function(_, _, new)
         l4d:EnsureDirector()
     end
 end, "hordez_l4d_director")
+
+local L4D_TUNING = {
+    "hz_l4d_ambient", "hz_l4d_horde_size", "hz_l4d_horde_min", "hz_l4d_horde_max",
+    "hz_l4d_relax", "hz_l4d_max_alive", "hz_l4d_variant", "hz_l4d_spawn_min", "hz_l4d_spawn_max",
+}
+
+local function ApplyL4DSettings()
+    local l4d = HZ.L4DDirector
+    if IsValid(l4d) then l4d:ApplySettings() end
+end
+
+for _, name in ipairs(L4D_TUNING) do cvars.AddChangeCallback(name, ApplyL4DSettings, "hordez_l4d_director") end
